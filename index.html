@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chord Changes</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>Chord Changes</h1>
+    <p class="sub">Pick two chords, press start, and switch between them for one minute. The mic counts your changes.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Chords</h2>
+      <fieldset id="chords-fieldset" class="chord-row">
+        <legend class="sr-only">Chord tablature</legend>
+        <div class="chord-card" data-slot="A"></div>
+        <button id="swap-btn" type="button" class="icon-btn" title="Swap chords" aria-label="Swap chords">⇄</button>
+        <div class="chord-card" data-slot="B"></div>
+      </fieldset>
+      <p id="chord-warning" class="warning" hidden></p>
+    </section>
+
+    <section class="panel">
+      <h2>Practice</h2>
+      <div class="practice-grid">
+        <div class="timer-wrap">
+          <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+            <circle class="ring-track" cx="100" cy="100" r="88"></circle>
+            <circle id="ring-progress" class="ring-progress" cx="100" cy="100" r="88"></circle>
+          </svg>
+          <div class="timer-center">
+            <div id="phase-label" class="phase-label">Ready</div>
+            <div id="timer-value" class="timer-value">1:00</div>
+          </div>
+        </div>
+
+        <div class="count-wrap">
+          <div class="count-label">Changes</div>
+          <div id="count-value" class="count-value" aria-live="polite">0</div>
+          <div id="strum-value" class="muted">0 strums detected</div>
+          <div id="heard" class="heard">&nbsp;</div>
+          <div class="buttons">
+            <button id="start-btn" type="button" class="primary">Start</button>
+            <button id="stop-btn" type="button" class="danger" hidden>Stop</button>
+            <button id="test-btn" type="button">Test mic</button>
+          </div>
+          <p id="mic-error" class="warning" hidden></p>
+        </div>
+      </div>
+
+      <div class="meter-block">
+        <div class="meter-head">
+          <span>Mic input</span>
+          <span id="mic-status" class="muted">Mic off</span>
+        </div>
+        <div class="level"><div id="level-fill" class="level-fill"></div></div>
+        <canvas id="flux-canvas" class="flux-canvas" aria-label="Live onset detection graph"></canvas>
+        <div class="legend">
+          <span><i class="swatch sw-flux"></i>Attack strength</span>
+          <span><i class="swatch sw-threshold"></i>Threshold</span>
+          <span><i class="swatch sw-onset"></i>Strum detected</span>
+          <span><i class="swatch sw-rejected"></i>Ignored tap</span>
+        </div>
+      </div>
+
+      <div class="timeline-block">
+        <div class="timeline" id="timeline"><div id="timeline-cursor" class="timeline-cursor"></div></div>
+        <div class="timeline-axis"><span>0s</span><span>30s</span><span>60s</span></div>
+        <div class="legend" id="timeline-legend"></div>
+      </div>
+
+      <div id="result" class="result" hidden>
+        <div>
+          <div class="result-num"><span id="result-num">0</span> changes</div>
+          <div id="result-note" class="muted"></div>
+        </div>
+        <div class="adjust">
+          <span class="muted">Miscounted?</span>
+          <button id="adj-minus" type="button" aria-label="Subtract one">−1</button>
+          <button id="adj-plus" type="button" aria-label="Add one">+1</button>
+        </div>
+      </div>
+
+      <details class="settings">
+        <summary>Detection settings</summary>
+        <div class="settings-grid">
+          <div class="setting">
+            <span class="setting-title">What counts as a change</span>
+            <label class="radio"><input type="radio" name="mode" value="strum">
+              <span><b>Every strum</b> — strum once per chord; each strum after the first is a change. Most reliable.</span></label>
+            <label class="radio"><input type="radio" name="mode" value="match">
+              <span><b>Chord matching</b> — only counts when the notes heard switch from one chord to the other. Lets you strum more than once per chord, but can misjudge.</span></label>
+          </div>
+          <label class="setting">
+            <span class="setting-title">Sensitivity <output id="sens-out"></output></span>
+            <input id="sens" type="range" min="1" max="10" step="1">
+            <span class="muted small">Raise if strums are missed, lower if it counts noise or double-counts.</span>
+          </label>
+          <label class="setting">
+            <span class="setting-title">Minimum gap between strums <output id="gap-out"></output></span>
+            <input id="gap" type="range" min="100" max="1000" step="50">
+            <span class="muted small">Detections closer together than this are treated as one strum.</span>
+          </label>
+          <div class="setting">
+            <label class="check">
+              <input id="reject-hits" type="checkbox">
+              <span>Ignore taps and string mutes</span>
+            </label>
+            <span class="muted small">Skips sounds that don't keep ringing, like knocking the guitar or slapping the strings to stop them. Turn off if real strums are being ignored.</span>
+            <label class="check">
+              <input id="flash" type="checkbox">
+              <span>Flash the screen on each detected strum</span>
+            </label>
+            <span class="muted small">Tinted with the detected chord's colour (grey if unclear), so you can see what it hears without looking at the count.</span>
+            <label class="check">
+              <input id="beeps" type="checkbox">
+              <span>Countdown and finish beeps</span>
+            </label>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>History</h2>
+        <div class="buttons">
+          <button id="export-btn" type="button">Export CSV</button>
+          <button id="clear-btn" type="button" class="danger-quiet">Clear all</button>
+        </div>
+      </div>
+      <h3 id="pair-title" class="pair-title"></h3>
+      <div id="pair-stats" class="stats"></div>
+      <div class="chart-wrap">
+        <div id="chart"></div>
+        <div id="chart-tip" class="chart-tip" hidden></div>
+      </div>
+      <h3 class="pair-title">All sessions</h3>
+      <div class="table-wrap">
+        <table class="history-table">
+          <thead><tr><th>Date</th><th>Chords</th><th class="num">Changes</th><th class="num">Strums</th><th>Counting</th><th></th></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+      <p id="history-empty" class="muted">No sessions yet — your results are saved here automatically.</p>
+    </section>
+  </main>
+
+  <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
+
+  <script src="js/chords.js"></script>
+  <script src="js/detector.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

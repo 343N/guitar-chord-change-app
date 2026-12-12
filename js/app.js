@@ -42,35 +42,112 @@
     };
   }
 
-  const saved = load(STORE_SETTINGS, {}) || {};
-  const settings = {
-    mode: saved.mode === 'match' ? 'match' : 'strum',
-    sensitivity: Number.isInteger(saved.sensitivity) ? saved.sensitivity : 5,
-    minGapMs: Number.isInteger(saved.minGapMs) ? saved.minGapMs : 250,
-    beeps: saved.beeps !== false,
-    rejectHits: saved.rejectHits !== false,
-    flash: saved.flash !== false,
-    chords: {
-      A: validChord(saved.chords && saved.chords.A) || { name: 'C', frets: L.parseTab('x32010') },
-      B: validChord(saved.chords && saved.chords.B) || { name: 'G', frets: L.parseTab('320003') },
-    },
-  };
-  let sessions = load(STORE_SESSIONS, []);
-  if (!Array.isArray(sessions)) sessions = [];
+  /* Chord library: tab -> name. A key with an empty name still lists the chord (presets fall back to their own name). */
+  function validLibrary(lib) {
+    const out = {};
+    if (lib && typeof lib === 'object') {
+      for (const [tab, name] of Object.entries(lib)) {
+        const frets = L.parseTab(tab);
+        if (frets) out[L.formatTab(frets)] = String(name || '').slice(0, 16);
+      }
+    }
+    return out;
+  }
+
+  const intIn = (v, lo, hi, fallback) => (Number.isInteger(v) && v >= lo && v <= hi ? v : fallback);
+  const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  /* Used for both localStorage and imported files, so anything malformed falls back to defaults. */
+  function readSettings(saved) {
+    if (!saved || typeof saved !== 'object') saved = {};
+    return {
+      mode: saved.mode === 'match' ? 'match' : 'strum',
+      sensitivity: intIn(saved.sensitivity, 1, 10, 5),
+      minGapMs: intIn(saved.minGapMs, 100, 1000, 250),
+      beeps: saved.beeps !== false,
+      rejectHits: saved.rejectHits !== false,
+      flash: saved.flash !== false,
+      chords: {
+        A: validChord(saved.chords && saved.chords.A) || { name: 'C', frets: L.parseTab('x32010') },
+        B: validChord(saved.chords && saved.chords.B) || { name: 'G', frets: L.parseTab('320003') },
+      },
+      library: validLibrary(saved.library),
+    };
+  }
+
+  function validSession(s) {
+    if (!s || typeof s !== 'object' || !s.chords) return null;
+    const chords = {};
+    for (const k of SLOTS) {
+      const c = s.chords[k];
+      const frets = c && L.parseTab(String(c.tab));
+      if (!frets) return null;
+      chords[k] = { name: String(c.name || ''), tab: L.formatTab(frets) };
+    }
+    const changes = intIn(s.changes, 0, 10000, null);
+    const date = new Date(s.date);
+    if (changes === null || Number.isNaN(date.getTime())) return null;
+    return {
+      id: String(s.id || newId()),
+      date: date.toISOString(),
+      pair: [chords.A.tab, chords.B.tab].sort().join('|'),
+      chords,
+      mode: s.mode === 'match' ? 'match' : 'strum',
+      strums: intIn(s.strums, 0, 10000, 0),
+      ignoredHits: intIn(s.ignoredHits, 0, 10000, 0),
+      detected: intIn(s.detected, 0, 10000, changes),
+      changes,
+      onsets: Array.isArray(s.onsets) ? s.onsets : [],
+    };
+  }
+  const validSessions = (list) => (Array.isArray(list) ? list.map(validSession).filter(Boolean) : []);
+
+  const savedSettings = load(STORE_SETTINGS, {});
+  const settings = readSettings(savedSettings);
+  let sessions = validSessions(load(STORE_SESSIONS, []));
 
   const saveSettings = () => store(STORE_SETTINGS, settings);
   const saveSessions = () => store(STORE_SESSIONS, sessions);
 
   const chordName = (slot) => settings.chords[slot].name.trim() || `Chord ${SLOT_NUM[slot]}`;
-  const pairKey = () => SLOTS.map((s) => L.formatTab(settings.chords[s].frets)).sort().join('|');
+  const tabOf = (slot) => L.formatTab(settings.chords[slot].frets);
+  const pairKey = () => SLOTS.map(tabOf).sort().join('|');
   const pairLabel = () => `${chordName('A')} ⇄ ${chordName('B')}`;
+
+  const libraryName = (tab) => (settings.library[tab] || '').trim();
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const byName = (a, b) => (!a.name - !b.name) || collator.compare(a.name, b.name) || collator.compare(a.tab, b.tab);
+
+  /* Chords in a practised pair join the library (keeping any existing name). */
+  function addToLibrary(tab, name) {
+    const n = String(name || '').trim();
+    if (!(tab in settings.library)) settings.library[tab] = /^Chord [12]$/.test(n) ? '' : n.slice(0, 16);
+  }
+
+  // Data saved before the library existed: build it from past sessions, newest names first.
+  if (!savedSettings || !savedSettings.library) {
+    sessions.slice().reverse().forEach((s) => SLOTS.forEach((k) => addToLibrary(s.chords[k].tab, s.chords[k].name)));
+  }
+
+  /* The library is an explicit list: chords added, named on a card, or practised. */
+  const libraryTabs = () => Object.keys(settings.library).filter((t) => L.notesOf(L.parseTab(t)).length > 0);
+
+  /* Rename a voicing everywhere. fromSlot is the card being typed in, which already holds the new name. */
+  function renameChord(tab, name, fromSlot) {
+    settings.library[tab] = name.slice(0, 16);
+    SLOTS.forEach((s) => {
+      if (s === fromSlot || tabOf(s) !== tab) return;
+      settings.chords[s].name = name.trim() ? name : libraryName(tab);
+      refreshCard(s);
+    });
+    onChordsChanged();
+  }
 
   /* ---------- chord editor ---------- */
 
   function buildChordCard(slot) {
     const card = $(`.chord-card[data-slot="${slot}"]`);
     const num = SLOT_NUM[slot];
-    const presetOptions = L.PRESETS.map(([n, t]) => `<option value="${n}">${n}  (${t})</option>`).join('');
     const tabLines = [5, 4, 3, 2, 1, 0].map((i) => `
       <div class="tab-line">
         <span class="tab-string">${L.STRING_LABELS[i]}</span>
@@ -94,8 +171,8 @@
           <div class="notes muted small"></div>
         </div>
       </div>
-      <label class="field"><span>Preset</span>
-        <select class="preset"><option value="">Custom</option>${presetOptions}</select></label>
+      <label class="field"><span>Saved chord</span>
+        <select class="preset"><option value="">Custom</option></select></label>
       <label class="field"><span>Shorthand, low E → high e</span>
         <input class="tab-short" type="text" spellcheck="false" autocomplete="off" placeholder="x32010"></label>`;
 
@@ -103,14 +180,14 @@
 
     $('.chord-name', card).addEventListener('input', (e) => {
       chord().name = e.target.value;
-      onChordsChanged();
+      renameChord(tabOf(slot), e.target.value, slot);
     });
 
     $('.preset', card).addEventListener('change', (e) => {
-      const hit = L.PRESETS.find(([n]) => n === e.target.value);
-      if (!hit) return;
-      chord().frets = L.parseTab(hit[1]);
-      chord().name = hit[0];
+      const frets = L.parseTab(e.target.value);
+      if (!frets) return;
+      chord().frets = frets;
+      chord().name = libraryName(e.target.value);
       refreshCard(slot);
       onChordsChanged();
     });
@@ -121,6 +198,7 @@
         input.classList.toggle('invalid', f === undefined);
         if (f === undefined) return;
         chord().frets[Number(input.dataset.string)] = f;
+        chord().name = libraryName(tabOf(slot));
         refreshCard(slot, { keepFrets: true });
         onChordsChanged();
       });
@@ -132,6 +210,7 @@
       e.target.classList.toggle('invalid', !frets);
       if (!frets) return;
       chord().frets = frets;
+      chord().name = libraryName(tabOf(slot));
       refreshCard(slot, { keepShort: true });
       onChordsChanged();
     });
@@ -156,13 +235,30 @@
       short.value = L.formatTab(c.frets);
       short.classList.remove('invalid');
     }
-    $('.preset', card).value = L.presetFor(c.frets);
-    drawDiagram($('.diagram', card), c.frets);
+    syncChordSelect(slot);
+    $('.diagram', card).innerHTML = diagramMarkup(c.frets);
     const notes = L.notesOf(c.frets).map(L.noteName);
     $('.notes', card).textContent = notes.length ? `Notes: ${notes.join(' ')}` : 'No strings played';
   }
 
-  function drawDiagram(svg, frets) {
+  function syncChordSelect(slot) {
+    const sel = $(`.chord-card[data-slot="${slot}"] .preset`);
+    const tab = tabOf(slot);
+    sel.value = [...sel.options].some((o) => o.value === tab) ? tab : '';
+  }
+
+  /* Fill both "Saved chord" dropdowns from the library (the current pair is left out unless it's saved). */
+  function renderChordOptions() {
+    const items = libraryTabs().map((tab) => ({ tab, name: libraryName(tab) })).sort(byName);
+    const html = '<option value="">Custom</option>' + items
+      .map(({ tab, name }) => `<option value="${tab}">${escapeHtml(name || 'Unnamed')}  (${tab})</option>`).join('');
+    SLOTS.forEach((slot) => {
+      $(`.chord-card[data-slot="${slot}"] .preset`).innerHTML = html;
+      syncChordSelect(slot);
+    });
+  }
+
+  function diagramMarkup(frets) {
     const left = 22, top = 34, sx = 15, sy = 20, nFrets = 5;
     const fretted = frets.filter((f) => f !== null && f > 0);
     const maxF = fretted.length ? Math.max(...fretted) : 0;
@@ -190,7 +286,7 @@
         parts.push(`<circle class="d-dot" cx="${x}" cy="${y}" r="6"/>`);
       }
     });
-    svg.innerHTML = parts.join('');
+    return parts.join('');
   }
 
   let templates = {};
@@ -200,6 +296,7 @@
     saveSettings();
     updateChordWarning();
     renderTimelineLegend();
+    renderChordOptions();
     renderHistory();
   }
 
@@ -245,9 +342,6 @@
   };
 
   const detector = new StrumDetector({ onFrame, onOnset });
-  detector.sensitivity = settings.sensitivity;
-  detector.minGapMs = settings.minGapMs;
-  detector.rejectHits = settings.rejectHits;
 
   function onFrame(f) {
     frames.push(f);
@@ -489,6 +583,8 @@
     $('#test-btn').hidden = busy;
     $('#test-btn').textContent = p === 'test' ? 'Stop test' : 'Test mic';
     $('#chords-fieldset').disabled = busy;
+    $('#library-btn').disabled = busy;
+    $('#import-json-btn').disabled = busy;
     $('#mic-status').textContent = detector.running ? (p === 'test' ? 'Listening (test, not counting)' : 'Listening') : 'Mic off';
     if (!detector.running) $('#level-fill').style.width = '0%';
     document.body.classList.toggle('is-running', busy);
@@ -586,7 +682,7 @@
     state.phase = 'done';
     const changes = updateCounts();
     const session = {
-      id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      id: newId(),
       date: new Date().toISOString(),
       pair: pairKey(),
       chords: {
@@ -602,8 +698,11 @@
     };
     sessions.push(session);
     saveSessions();
+    SLOTS.forEach((s) => addToLibrary(tabOf(s), settings.chords[s].name));
+    saveSettings();
     state.session = session;
     showResult();
+    renderChordOptions();
     renderHistory();
     setControls();
   }
@@ -660,9 +759,24 @@
 
   /* ---------- settings ---------- */
 
+  /* Push settings into the controls and the detector (on load and after an import). */
+  function syncSettingsUI() {
+    document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = r.value === settings.mode; });
+    $('#sens').value = settings.sensitivity;
+    $('#sens-out').textContent = settings.sensitivity;
+    $('#gap').value = settings.minGapMs;
+    $('#gap-out').textContent = `${settings.minGapMs} ms`;
+    $('#beeps').checked = settings.beeps;
+    $('#flash').checked = settings.flash;
+    $('#reject-hits').checked = settings.rejectHits;
+    detector.sensitivity = settings.sensitivity;
+    detector.minGapMs = settings.minGapMs;
+    detector.rejectHits = settings.rejectHits;
+  }
+
   function initSettings() {
+    syncSettingsUI();
     document.querySelectorAll('input[name="mode"]').forEach((r) => {
-      r.checked = r.value === settings.mode;
       r.addEventListener('change', () => {
         settings.mode = r.value;
         saveSettings();
@@ -672,8 +786,6 @@
     });
 
     const sens = $('#sens');
-    sens.value = settings.sensitivity;
-    $('#sens-out').textContent = settings.sensitivity;
     sens.addEventListener('input', () => {
       settings.sensitivity = Number(sens.value);
       detector.sensitivity = settings.sensitivity;
@@ -682,8 +794,6 @@
     });
 
     const gap = $('#gap');
-    gap.value = settings.minGapMs;
-    $('#gap-out').textContent = `${settings.minGapMs} ms`;
     gap.addEventListener('input', () => {
       settings.minGapMs = Number(gap.value);
       detector.minGapMs = settings.minGapMs;
@@ -692,21 +802,18 @@
     });
 
     const beeps = $('#beeps');
-    beeps.checked = settings.beeps;
     beeps.addEventListener('change', () => {
       settings.beeps = beeps.checked;
       saveSettings();
     });
 
     const flash = $('#flash');
-    flash.checked = settings.flash;
     flash.addEventListener('change', () => {
       settings.flash = flash.checked;
       saveSettings();
     });
 
     const rejectHits = $('#reject-hits');
-    rejectHits.checked = settings.rejectHits;
     rejectHits.addEventListener('change', () => {
       settings.rejectHits = rejectHits.checked;
       detector.rejectHits = settings.rejectHits;
@@ -721,6 +828,9 @@
   }
 
   const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+  /* Current library name, falling back to whatever the chord was called when the session was saved. */
+  const sessionChordName = (s, slot) => libraryName(s.chords[slot].tab) || s.chords[slot].name;
 
   function renderHistory() {
     const pair = sessions.filter((s) => s.pair === pairKey());
@@ -746,7 +856,7 @@
     body.innerHTML = sessions.slice().reverse().map((s) => `
       <tr>
         <td>${escapeHtml(fmtDate(s.date))}</td>
-        <td>${escapeHtml(s.chords.A.name)} ⇄ ${escapeHtml(s.chords.B.name)}</td>
+        <td>${escapeHtml(sessionChordName(s, 'A'))} ⇄ ${escapeHtml(sessionChordName(s, 'B'))}</td>
         <td class="num"><b>${s.changes}</b>${s.changes !== s.detected ? ' <span class="muted small" title="Adjusted by hand">(adj.)</span>' : ''}</td>
         <td class="num">${s.strums}</td>
         <td>${MODE_LABELS[s.mode] || s.mode}</td>
@@ -766,6 +876,7 @@
       $('#result').hidden = true;
     }
     saveSessions();
+    renderChordOptions();
     renderHistory();
   });
 
@@ -775,19 +886,79 @@
     state.session = null;
     $('#result').hidden = true;
     saveSessions();
+    renderChordOptions();
     renderHistory();
   });
 
   $('#export-btn').addEventListener('click', () => {
     const rows = [['date', 'chord_1', 'tab_1', 'chord_2', 'tab_2', 'changes', 'detected_changes', 'strums', 'ignored_taps', 'counting_mode']];
-    sessions.forEach((s) => rows.push([s.date, s.chords.A.name, s.chords.A.tab, s.chords.B.name, s.chords.B.tab, s.changes, s.detected, s.strums, s.ignoredHits || 0, s.mode]));
+    sessions.forEach((s) => rows.push([s.date, sessionChordName(s, 'A'), s.chords.A.tab, sessionChordName(s, 'B'), s.chords.B.tab, s.changes, s.detected, s.strums, s.ignoredHits || 0, s.mode]));
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    download('chord-changes.csv', csv, 'text/csv');
+  });
+
+  function download(filename, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'chord-changes.csv';
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /* ---------- JSON backup ---------- */
+
+  const EXPORT_APP = 'chord-changes';
+
+  $('#export-json-btn').addEventListener('click', () => {
+    const data = { app: EXPORT_APP, version: 1, exportedAt: new Date().toISOString(), settings, sessions };
+    download(`chord-changes-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
+  });
+
+  $('#import-json-btn').addEventListener('click', () => $('#import-file').click());
+
+  /* Import merges: existing sessions are kept (matched by id), imported chord names win,
+   * and the file's chord pair and detection settings replace the current ones. */
+  $('#import-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = ''; // allow picking the same file again
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch (err) {
+      alert(`Couldn't read ${file.name}: it isn't valid JSON.`);
+      return;
+    }
+    if (!data || data.app !== EXPORT_APP || typeof data.settings !== 'object' || !Array.isArray(data.sessions)) {
+      alert(`${file.name} doesn't look like a Chord Changes export.`);
+      return;
+    }
+
+    const incoming = validSessions(data.sessions);
+    const have = new Set(sessions.map((s) => s.id));
+    const fresh = incoming.filter((s) => !have.has(s.id));
+    const dupes = incoming.length - fresh.length;
+    const bad = data.sessions.length - incoming.length;
+    const names = Object.keys(validLibrary(data.settings.library)).length;
+    const lines = [
+      `Import from ${file.name}?`,
+      '',
+      `• ${fresh.length} new session${fresh.length === 1 ? '' : 's'}${dupes ? ` (${dupes} already here, skipped)` : ''}`,
+      `• ${names} saved chord${names === 1 ? '' : 's'}; imported names replace yours for the same fingering`,
+      '• Current chord pair and detection settings replaced with the file\'s',
+    ];
+    if (bad) lines.push(`• ${bad} unreadable session${bad === 1 ? '' : 's'} will be ignored`);
+    lines.push('', 'Your existing sessions are kept.');
+    if (!confirm(lines.join('\n'))) return;
+
+    const next = readSettings({ ...data.settings, library: { ...settings.library, ...(data.settings.library || {}) } });
+    Object.assign(settings, next);
+    sessions = sessions.concat(fresh).sort((a, b) => a.date.localeCompare(b.date));
+    saveSessions();
+    syncSettingsUI();
+    SLOTS.forEach((s) => refreshCard(s));
+    onChordsChanged(); // saves settings, refreshes warnings, dropdowns and history
   });
 
   /* Column chart: changes per session for the current chord pair. */
@@ -870,6 +1041,134 @@
       renderHistory();
       drawFlux();
     }, 150);
+  });
+
+  /* ---------- chord library ---------- */
+
+  const libraryDialog = $('#library');
+  const libraryList = $('#library-list');
+
+  /* Best session per chord (with any partner), keyed by tab. */
+  function chordStats() {
+    const stats = {};
+    for (const s of sessions) {
+      const tabs = new Set(SLOTS.map((k) => s.chords[k].tab));
+      SLOTS.forEach((k, i) => {
+        const tab = s.chords[k].tab;
+        if (!tabs.delete(tab)) return; // same chord in both slots: count once
+        const st = stats[tab] || (stats[tab] = { best: -1, sessions: 0 });
+        st.sessions++;
+        if (s.changes > st.best) Object.assign(st, { best: s.changes, partner: s.chords[SLOTS[1 - i]], date: s.date });
+      });
+    }
+    return stats;
+  }
+
+  function libraryRow({ tab, frets, name, stat }) {
+    const label = escapeHtml(name || tab);
+    const notes = L.pitchClassSet(frets).map((pc) => L.NOTE_NAMES[pc]).join(' ');
+    const p = stat && stat.partner;
+    const score = stat
+      ? `<div class="lib-best">${stat.best}</div>
+         <div class="muted small">with <span class="lib-partner" data-tab="${p.tab}">${escapeHtml(libraryName(p.tab) || p.name || p.tab)}</span></div>`
+      : '<div class="lib-best none">–</div><div class="muted small">not practised</div>';
+    const scoreTitle = stat ? `Best of ${stat.sessions} session${stat.sessions === 1 ? '' : 's'}, ${fmtDate(stat.date)}` : '';
+    const useButtons = SLOTS.map((s) => `<button type="button" class="use-btn slot-${s}" data-use="${s}" aria-pressed="${tabOf(s) === tab}"
+        title="Use as chord ${SLOT_NUM[s]}" aria-label="Use ${label} as chord ${SLOT_NUM[s]}">${SLOT_NUM[s]}</button>`).join('');
+    return `
+      <li class="lib-row" data-tab="${tab}">
+        <svg class="diagram mini" viewBox="0 0 120 150" aria-hidden="true">${diagramMarkup(frets)}</svg>
+        <div class="lib-main">
+          <input class="lib-name" type="text" maxlength="16" value="${escapeHtml(name)}" placeholder="Unnamed"
+                 autocomplete="off" spellcheck="false" aria-label="Name for ${tab}">
+          <div class="muted small"><span class="mono">${tab}</span> · ${notes}</div>
+        </div>
+        <div class="lib-score" title="${escapeHtml(scoreTitle)}">${score}</div>
+        <div class="lib-actions">${useButtons}
+          <button type="button" class="icon-btn sm delete-btn" data-remove aria-label="Delete ${label}" title="Delete from library">×</button></div>
+      </li>`;
+  }
+
+  function renderLibrary() {
+    const stats = chordStats();
+    const q = $('#library-filter').value.trim().toLowerCase();
+    const all = libraryTabs();
+    const rows = all
+      .map((tab) => ({ tab, frets: L.parseTab(tab), name: libraryName(tab), stat: stats[tab] }))
+      .filter((r) => !q || r.name.toLowerCase().includes(q) || r.tab.includes(q));
+    const best = (r) => (r.stat ? r.stat.best : -1);
+    rows.sort($('#library-sort').value === 'best' ? (a, b) => best(b) - best(a) || byName(a, b) : byName);
+    const empty = all.length
+      ? 'No chords match.'
+      : 'No chords yet. Add one below, name a chord on a card, or finish a session and its chords are added automatically.';
+    const scroll = libraryList.scrollTop;
+    libraryList.innerHTML = rows.map(libraryRow).join('') || `<li class="muted empty">${empty}</li>`;
+    libraryList.scrollTop = scroll;
+  }
+
+  $('#library-btn').addEventListener('click', () => {
+    $('#library-filter').value = '';
+    renderLibrary();
+    libraryDialog.showModal();
+    libraryList.scrollTop = 0;
+  });
+  $('#library-close').addEventListener('click', () => libraryDialog.close());
+  libraryDialog.addEventListener('click', (e) => { if (e.target === libraryDialog) libraryDialog.close(); }); // backdrop
+  $('#library-filter').addEventListener('input', renderLibrary);
+  $('#library-sort').addEventListener('change', renderLibrary);
+
+  // Renames apply live without re-rendering the list, so typing never loses focus.
+  libraryList.addEventListener('input', (e) => {
+    if (!e.target.classList.contains('lib-name')) return;
+    const tab = e.target.closest('.lib-row').dataset.tab;
+    renameChord(tab, e.target.value);
+    libraryList.querySelectorAll('.lib-partner').forEach((el) => {
+      if (el.dataset.tab === tab) el.textContent = libraryName(tab) || tab;
+    });
+  });
+
+  libraryList.addEventListener('click', (e) => {
+    const row = e.target.closest('.lib-row');
+    if (!row) return;
+    const tab = row.dataset.tab;
+    const use = e.target.closest('[data-use]');
+    if (use) {
+      const slot = use.dataset.use;
+      settings.chords[slot] = { name: libraryName(tab), frets: L.parseTab(tab) };
+      refreshCard(slot);
+      onChordsChanged();
+      renderLibrary();
+    } else if (e.target.closest('[data-remove]')) {
+      const name = libraryName(tab) || tab;
+      if (!confirm(`Delete ${name} from the library?\n\nSessions that used it stay in your history. Add the same fingering again to bring back its best score.`)) return;
+      delete settings.library[tab];
+      onChordsChanged();
+      renderLibrary();
+    }
+  });
+
+  $('#add-tab').addEventListener('input', (e) => e.target.classList.remove('invalid'));
+  $('#library-add').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const tabInput = $('#add-tab');
+    const frets = L.parseTab(tabInput.value);
+    const ok = frets && L.notesOf(frets).length > 0;
+    tabInput.classList.toggle('invalid', !ok);
+    if (!ok) {
+      tabInput.focus();
+      return;
+    }
+    const tab = L.formatTab(frets);
+    const name = $('#add-name').value;
+    if (name.trim() || !(tab in settings.library)) renameChord(tab, name);
+    e.target.reset();
+    $('#library-filter').value = '';
+    renderLibrary();
+    const row = [...libraryList.children].find((li) => li.dataset.tab === tab);
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' });
+      row.classList.add('added');
+    }
   });
 
   /* ---------- init ---------- */

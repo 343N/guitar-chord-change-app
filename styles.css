@@ -59,6 +59,10 @@ body {
 }
 
 .app-header { padding-top: 28px; padding-bottom: 8px; }
+.header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#library-btn:disabled { opacity: 0.5; cursor: default; }
+#library-btn:disabled:hover { border-color: var(--border); }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 h1 { margin: 0 0 4px; font-size: 1.75rem; letter-spacing: -0.01em; }
 h2 { margin: 0 0 14px; font-size: 1.1rem; }
 h3 { margin: 0; }
@@ -360,7 +364,99 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .screen-flash.on { animation: screen-flash 0.35s ease-out; }
 @keyframes screen-flash { 0% { opacity: 0.22; } 100% { opacity: 0; } }
 
+/* ---------- chord library ---------- */
+
+.library {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+.library::backdrop { background: rgba(0, 0, 0, 0.45); }
+.library-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100dvh - 50px);
+  padding: 20px;
+}
+.library-inner .panel-head { margin: 0; }
+.library-help { margin: 0; }
+.library-tools { display: flex; gap: 8px; }
+.library-tools select { width: auto; flex: none; }
+
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.lib-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 96px 112px;
+  grid-template-areas: "dia main score actions";
+  gap: 4px 14px;
+  align-items: center;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.lib-row.added { animation: row-added 1.6s ease-out; }
+@keyframes row-added { 0% { background: color-mix(in srgb, var(--primary) 18%, transparent); } 100% { background: transparent; } }
+.diagram.mini { grid-area: dia; width: 56px; height: 70px; }
+.lib-main { grid-area: main; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lib-name { font-weight: 600; }
+input.lib-name:not(:focus):not(:hover) { border-color: transparent; background: transparent; }
+.lib-main .small { padding-left: 11px; }
+.lib-score { grid-area: score; text-align: right; line-height: 1.2; }
+.lib-best { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lib-best.none { color: var(--muted); }
+.lib-actions { grid-area: actions; display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+
+.use-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--chord-a);
+  background: transparent;
+  color: var(--chord-a);
+  font-weight: 700;
+}
+.use-btn.slot-B { border-color: var(--chord-b); color: var(--chord-b); }
+.use-btn[aria-pressed="true"] { background: var(--chord-a); color: #fff; }
+.use-btn.slot-B[aria-pressed="true"] { background: var(--chord-b); }
+.use-btn:hover { border-color: var(--chord-a); filter: brightness(1.1); }
+.use-btn.slot-B:hover { border-color: var(--chord-b); }
+
+.delete-btn:hover { color: var(--danger); border-color: var(--danger); }
+
+.library-add { display: flex; flex-direction: column; gap: 6px; }
+.library-add-row { display: flex; gap: 8px; }
+.library-add-row #add-tab { flex: 3; }
+.library-add-row #add-name { flex: 2; }
+.library-add-row button { flex: none; }
+
 /* ---------- small screens ---------- */
+
+@media (max-width: 560px) {
+  .library { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .library-inner { padding: 16px; max-height: calc(100dvh - 18px); }
+  .lib-row {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    grid-template-areas: "dia main score" "dia actions actions";
+  }
+  .diagram.mini { width: 48px; height: 60px; }
+  .lib-actions { justify-content: flex-start; padding-left: 11px; }
+  .library-add-row { flex-wrap: wrap; }
+  .library-add-row #add-tab { flex-basis: 100%; }
+}
 
 @media (max-width: 720px) {
   .chord-row { grid-template-columns: 1fr; }

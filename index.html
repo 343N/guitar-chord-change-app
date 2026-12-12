@@ -8,7 +8,10 @@
 </head>
 <body>
   <header class="app-header">
-    <h1>Chord Changes</h1>
+    <div class="header-row">
+      <h1>Chord Changes</h1>
+      <button id="library-btn" type="button">Chord library</button>
+    </div>
     <p class="sub">Pick two chords, press start, and switch between them for one minute. The mic counts your changes.</p>
   </header>
 
@@ -130,6 +133,9 @@
         <h2>History</h2>
         <div class="buttons">
           <button id="export-btn" type="button">Export CSV</button>
+          <button id="export-json-btn" type="button" title="Back up sessions, chord names and settings">Export JSON</button>
+          <button id="import-json-btn" type="button" title="Merge a JSON backup into this browser">Import JSON</button>
+          <input id="import-file" type="file" accept=".json,application/json" hidden>
           <button id="clear-btn" type="button" class="danger-quiet">Clear all</button>
         </div>
       </div>
@@ -149,6 +155,32 @@
       <p id="history-empty" class="muted">No sessions yet — your results are saved here automatically.</p>
     </section>
   </main>
+
+  <dialog id="library" class="library" aria-labelledby="library-title">
+    <div class="library-inner">
+      <div class="panel-head">
+        <h2 id="library-title">Chord library</h2>
+        <button id="library-close" type="button" class="icon-btn" aria-label="Close">×</button>
+      </div>
+      <p class="muted small library-help">Names are saved per fingering and used everywhere that chord appears. <b>Best</b> is the most changes in one session that used the chord, with any partner. Press <b>1</b> or <b>2</b> to load a chord into that slot, <b>×</b> to delete it (its sessions stay in your history).</p>
+      <div class="library-tools">
+        <input id="library-filter" type="text" placeholder="Filter" autocomplete="off" spellcheck="false" aria-label="Filter chords">
+        <select id="library-sort" aria-label="Sort chords">
+          <option value="best">Sort: highest score</option>
+          <option value="name">Sort: name</option>
+        </select>
+      </div>
+      <ul id="library-list" class="library-list"></ul>
+      <form id="library-add" class="library-add">
+        <span class="setting-title">Add a chord</span>
+        <div class="library-add-row">
+          <input id="add-tab" class="tab-short" type="text" placeholder="Tab, low E → high e (x32033)" autocomplete="off" spellcheck="false" aria-label="Chord tab, low E to high e">
+          <input id="add-name" type="text" maxlength="16" placeholder="Name (optional)" autocomplete="off" aria-label="Chord name">
+          <button type="submit">Add</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
 
   <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
 

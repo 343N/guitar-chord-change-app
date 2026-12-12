@@ -15,10 +15,16 @@ Allow microphone access when the browser asks.
 
 ## Using it
 
-1. **Chords**: edit each chord in the tab editor (one fret per string, `x` = muted), pick a preset, or type shorthand like `x32010` (low E → high e; use separators for frets ≥ 10, e.g. `x-10-12-12-12-10`). Standard tuning is assumed.
+1. **Chords**: edit each chord in the tab editor (one fret per string, `x` = muted), pick a saved chord, or type shorthand like `x32010` (low E → high e; use separators for frets ≥ 10, e.g. `x-10-12-12-12-10`). Standard tuning is assumed.
 2. **Test mic** (optional): strum a few times and check that each strum produces one orange marker on the live graph and one flash of the screen (tinted with the detected chord's colour; can be turned off in *Detection settings*). Adjust **Sensitivity** in *Detection settings* if strums are missed or noise is counted.
 3. **Start**: you get a 5s countdown (beeps on 3-2-1-go), then 60s of listening. The count updates live and each detected strum appears on the timeline.
 4. When time is up the result is saved automatically. Use **−1 / +1** if the count was off.
+
+### Chord library
+
+The **Chord library** button (top right) lists your saved chords. It starts empty; a chord is added when you add it in the library, name it on a chord card, or finish a session with it. Each row shows the diagram, notes, and the chord's **best score**: the most changes in a single session that used it, with whichever chord it was paired with. Sort by best score or name, or filter by name or tab.
+
+Names belong to the fingering, so renaming a chord (in the library or on a chord card) updates it everywhere it appears, including past sessions in the history. Press **1** or **2** on a row to load that chord into the slot, or pick it from the **Saved chord** dropdown on a card. **×** deletes a chord from the library; sessions that used it stay in the history, and adding the same fingering again brings its best score back.
 
 ### Counting modes
 
@@ -33,4 +39,8 @@ Percussive hits like knocking the body or slapping the strings to mute them also
 
 For chord matching, a higher-resolution spectrum taken ~160ms after the strum is folded into 12 pitch classes and compared with the pitch classes in your tab.
 
-Results are stored in the browser's `localStorage` (per browser, per origin). Use **Export CSV** to keep a copy.
+Results are stored in the browser's `localStorage` (per browser, per origin), so the live site and a local copy keep separate data.
+
+- **Export JSON** saves a full backup: every session, your chord names, the current chord pair and detection settings.
+- **Import JSON** merges a backup into the current browser, which is also how you move data between devices or from a local copy to the live site. Existing sessions are kept, and sessions already present are skipped. Chord names from the file replace yours for the same fingering, and the file's chord pair and detection settings replace the current ones. You'll see a summary to confirm before anything changes.
+- **Export CSV** gives a spreadsheet-friendly list of sessions (it can't be imported back).

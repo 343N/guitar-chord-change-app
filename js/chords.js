@@ -8,16 +8,6 @@
   const STRING_LABELS = ['E', 'A', 'D', 'G', 'B', 'e'];
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
-  const PRESETS = [
-    ['A', 'x02220'], ['Am', 'x02210'], ['A7', 'x02020'], ['Asus2', 'x02200'],
-    ['B7', 'x21202'], ['Bm', 'x24432'],
-    ['C', 'x32010'], ['Cadd9', 'x32033'], ['C7', 'x32310'],
-    ['D', 'xx0232'], ['Dm', 'xx0231'], ['D7', 'xx0212'], ['Dsus2', 'xx0230'],
-    ['E', '022100'], ['Em', '022000'], ['E7', '020100'],
-    ['F', '133211'], ['Fmaj7', 'xx3210'], ['F#m', '244222'],
-    ['G', '320003'], ['G7', '320001'],
-  ];
-
   /* Parse a single fret cell. Returns a number, null (muted), or undefined (invalid). */
   function parseFret(token) {
     const v = String(token == null ? '' : token).trim().toLowerCase();
@@ -70,14 +60,8 @@
     return t.map((v) => v / len);
   }
 
-  function presetFor(frets) {
-    const tab = formatTab(frets);
-    const hit = PRESETS.find(([, t]) => t === tab);
-    return hit ? hit[0] : '';
-  }
-
   global.ChordLib = {
-    TUNING, STRING_LABELS, NOTE_NAMES, PRESETS,
-    parseFret, parseTab, formatTab, notesOf, noteName, pitchClassSet, template, presetFor,
+    TUNING, STRING_LABELS, NOTE_NAMES,
+    parseFret, parseTab, formatTab, notesOf, noteName, pitchClassSet, template,
   };
 })(window);

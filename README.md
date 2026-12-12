@@ -4,7 +4,9 @@ A "one-minute changes" practice timer for guitar. Pick two chords as tablature, 
 
 ## Running it
 
-No build step or dependencies. Either:
+Live version: https://343n.github.io/guitar-chord-change-app/
+
+To run locally (no build step or dependencies), either:
 
 - Open `index.html` directly in Chrome, Edge or Firefox, or
 - Serve the folder locally, e.g. `npx serve .` or `python -m http.server 8000`, then open the printed `http://localhost` URL.

@@ -10,7 +10,11 @@
  * Each onset is then checked ~200ms later to filter out percussive hits
  * (knocking the body, slapping the strings to mute them): a strummed chord
  * keeps ringing, while a hit dies away quickly and a mute leaves the guitar
- * quieter than it was before the hit.
+ * quieter than it was before the hit. A hit while a chord is still ringing
+ * passes both of those (the chord rings on), so a strum must also have added
+ * lasting energy: comparing the spectrum just before the attack with the one
+ * ~150ms after, a strum makes strings louder or adds new notes, while after a
+ * tap the old chord is simply carrying on.
  *
  * For accepted strums we also grab a higher-resolution spectrum and fold it
  * into a 12-bin chroma vector so the app can guess which chord was played. */
@@ -25,6 +29,10 @@
   const VERIFY_DELAY_MS = 200; // decide strum vs hit this long after the attack
   const SUSTAIN_DROP_DB = 15;  // a strum decays less than this from its peak by ~150ms
   const MUTE_DROP_DB = 3;      // a strum shouldn't leave the guitar quieter than before
+  const MIN_ADDED_ENERGY = 0.4; // a strum adds at least this much sustained power, relative to what was ringing
+  const FAST_DECAY_DB = 10;    // fading faster than this looks like a hit (or its echo), so...
+  const FAST_DECAY_ADDED = 1.0; // ...it must add clearly more energy to count as a strum
+  const SPEC_FRAMES = 8;       // ~80ms of spectra: covers the pre-attack and post-attack windows
   const RECENT_FRAMES = 45;    // ~0.45s, for the local median
   const LONG_FRAMES = 500;     // ~5s, for the noise-floor estimate
   const LEVEL_FRAMES = 60;     // ~0.6s of levels, enough to look around each onset
@@ -38,6 +46,17 @@
 
   function mean(arr) {
     return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : -Infinity;
+  }
+
+  /* Per-bin mean power of the spectra (dB arrays) taken between times a and b. */
+  function meanPower(specs, a, b) {
+    const picked = specs.filter((s) => s.time >= a && s.time <= b);
+    if (!picked.length) return null;
+    const out = new Float64Array(picked[0].db.length);
+    for (const s of picked) {
+      for (let k = 0; k < out.length; k++) out[k] += Math.pow(10, s.db[k] / 10);
+    }
+    return out.map((v) => v / picked.length);
   }
 
   function percentile(arr, p) {
@@ -102,6 +121,7 @@
       this.recent = [];
       this.long = [];
       this.levels = [];
+      this.specs = [];
       this.pending = [];
       this.floor = 0.05;
       this.tickCount = 0;
@@ -131,6 +151,8 @@
         this.prev[k] = v;
       }
       flux /= this.kHi - this.kLo + 1;
+      this.specs.push({ time: now, db: this.freq.slice(this.kLo, this.kHi + 1) });
+      if (this.specs.length > SPEC_FRAMES) this.specs.shift();
 
       a.getFloatTimeDomainData(this.timeBuf);
       let sum = 0;
@@ -138,7 +160,7 @@
       const levelDb = 20 * Math.log10(Math.sqrt(sum / this.timeBuf.length) + 1e-12);
       this.levels.push({ time: now, db: levelDb });
       if (this.levels.length > LEVEL_FRAMES) this.levels.shift();
-      while (this.pending.length && now - this.pending[0] >= VERIFY_DELAY_MS) {
+      while (this.pending.length && now - this.pending[0].t0 >= VERIFY_DELAY_MS) {
         this._resolve(this.pending.shift());
       }
 
@@ -159,12 +181,13 @@
 
       if (onset) {
         this.lastOnset = now;
-        this.pending.push(now);
+        // what was already sounding: frames that end before the attack reached the analysis window
+        this.pending.push({ t0: now, before: meanPower(this.specs, now - 70, now - 15) });
       }
     }
 
     /* Decide whether the attack at t0 was a strum (keeps ringing) or a hit/mute. */
-    _resolve(t0) {
+    _resolve({ t0, before }) {
       const dbBetween = (a, b) => this.levels
         .filter((l) => l.time >= t0 + a && l.time <= t0 + b)
         .map((l) => l.db);
@@ -174,8 +197,28 @@
       const post = mean(dbBetween(130, VERIFY_DELAY_MS));
       const sustains = post >= peak - SUSTAIN_DROP_DB;
       const notMuted = post >= pre - MUTE_DROP_DB;
-      const rejected = this.rejectHits && !(sustains && notMuted);
-      this.onOnset({ time: t0, rejected, chroma: rejected ? null : this._chroma() });
+      const added = this._addedEnergy(before, meanPower(this.specs, t0 + 120, t0 + VERIFY_DELAY_MS + 10));
+      const addsEnough = added >= (peak - post > FAST_DECAY_DB ? FAST_DECAY_ADDED : MIN_ADDED_ENERGY);
+      const rejected = this.rejectHits && !(sustains && notMuted && addsEnough);
+      this.onOnset({
+        time: t0,
+        rejected,
+        chroma: rejected ? null : this._chroma(),
+        info: { dropDb: +(peak - post).toFixed(1), vsBeforeDb: +(post - pre).toFixed(1), added: +added.toFixed(2) },
+      });
+    }
+
+    /* Power that rose between the two spectra, as a fraction of what was there before.
+     * Re-strumming, or a new chord over a ringing one, adds a lot; a tap adds almost nothing. */
+    _addedEnergy(before, after) {
+      if (!before || !after) return Infinity; // not enough history: don't block the strum
+      let rose = 0;
+      let total = 0;
+      for (let k = 0; k < before.length; k++) {
+        if (after[k] > before[k]) rose += after[k] - before[k];
+        total += before[k];
+      }
+      return total > 0 ? rose / total : Infinity;
     }
 
     _chroma() {
